@@ -1035,29 +1035,16 @@ class BitmapData implements IBitmapDrawable
 
 		@return true when the CPU buffer was released (or was already released).
 	**/
-	/**
-	 * Reports a GPU copy that lives outside Context3D (a renderer with its own
-	 * texture table). dropCPU() accepts that as proof the pixels can go.
-	**/
-	public static var externalTexture:BitmapData->Bool = null;
-
 	public function dropCPU():Bool
 	{
 		#if lime
 		if (image == null) return !__readable;
 		if (__cpuRestore == null) return false;
-
-		var external:Bool = __texture == null && externalTexture != null && externalTexture (this);
-
-		if (!__isValid || (__texture == null && !external)) return false;
+		if (!__isValid || __texture == null) return false;
 
 		var stage = Lib.current != null ? Lib.current.stage : null;
-
-		if (__texture != null)
-		{
-			if (stage == null || stage.context3D == null) return false;
-			if (__textureContext != stage.context3D.__context) return false;
-		}
+		if (stage == null || stage.context3D == null) return false;
+		if (__textureContext != stage.context3D.__context) return false;
 
 		image = null;
 		__surface = null;
