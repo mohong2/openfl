@@ -338,7 +338,7 @@ class BitmapData implements IBitmapDrawable
 
 			#if lime
 			#if sys
-			var buffer = new ImageBuffer(new UInt8Array(width * height * 4), width, height);
+			var buffer = new ImageBuffer(new UInt8Array(__paddedByteLength(width, height)), width, height);
 			buffer.format = BGRA32;
 			buffer.premultiplied = true;
 
@@ -2523,6 +2523,28 @@ class BitmapData implements IBitmapDrawable
 		#else
 		return null;
 		#end
+	}
+
+	/**
+	 * Bytes to allocate for a `width * height` ARGB image -- one row of slack plus
+	 * one store's worth, on top of the visible pixels.
+	 *
+	 * Why: a pixel buffer handed to `lime.graphics.cairo.CairoImageSurface` is filled
+	 * by cairo/pixman in 32-byte stores, and the tail of the last row is written
+	 * without being clipped to the row. With an exactly-sized buffer those bytes land
+	 * past the allocation; on Android 15 (vivo V2314A, targetSdk 36) the page after
+	 * the buffer is not writable, so the very first `BitmapData.draw()` -- a Shape
+	 * rasterized through CairoGraphics -- died with SIGSEGV / SEGV_ACCERR inside
+	 * pixman. The slack keeps that write inside the allocation. Stride, width and
+	 * height are unchanged, so nobody else can observe the difference.
+	 *
+	 * That removed the rasterizer's own crash class (every paint test passes now);
+	 * the same device still dies later in unrelated heap corruption, so this is one
+	 * real bug rather than the whole story.
+	 */
+	@:noCompletion private static inline function __paddedByteLength(width:Int, height:Int):Int
+	{
+		return (width * height * 4) + (width * 4) + 64;
 	}
 
 	/**
