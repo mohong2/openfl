@@ -2012,6 +2012,12 @@ class DisplayObject extends EventDispatcher implements IBitmapDrawable #if (open
 			return value;
 		}
 
+		if (value != null && value.__maskTarget != null)
+		{
+			// 一个遮罩对象只能挂在一个显示对象上，新主人出现时先把旧主人的 mask 摘掉
+			value.__maskTarget.mask = null;
+		}
+
 		if (value != __mask)
 		{
 			__setTransformDirty();
