@@ -331,7 +331,7 @@ import js.html.CanvasRenderingContext2D;
 
 			for (i in 0...colors.length)
 			{
-				ratios.push(Math.ceil((i / colors.length) * 255));
+				ratios.push(Math.ceil((colors.length > 1 ? i / (colors.length - 1) : 0) * 255));
 			}
 		}
 
@@ -1929,7 +1929,13 @@ import js.html.CanvasRenderingContext2D;
 
 	@:noCompletion private function __update(displayMatrix:Matrix, pixelRatio:Float):Void
 	{
-		if (__bounds == null || __bounds.width <= 0 || __bounds.height <= 0) return;
+		if (__bounds == null || __bounds.width <= 0 || __bounds.height <= 0)
+		{
+			if (__width >= 1 || __height >= 1) __dirty = true;
+			__width = 0;
+			__height = 0;
+			return;
+		}
 
 		var parentTransform = __owner.__renderTransform;
 		if (parentTransform == null) return;
