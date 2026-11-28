@@ -407,6 +407,16 @@ class TouchEvent extends Event
 	**/
 	public var touchPointID:Int;
 
+	/**
+		Nanosecond stamp of the touch event itself, on the `lime.system.System.getTimer`
+		clock (the same domain as `KeyboardEvent.inputTimestampNs`).
+
+		0 means the backend has no timestamp for this event (HTML5, the legacy SDL2
+		backend, or a mouse standing in for a finger), and consumers must fall back to
+		their polling path.
+	**/
+	public var inputTimestampNs:Float = 0;
+
 	// @:noCompletion private static var __pool:ObjectPool<TouchEvent> = new ObjectPool<TouchEvent>(function() return new TouchEvent(null),
 	// function(event) event.__init());
 

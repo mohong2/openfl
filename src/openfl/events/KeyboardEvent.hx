@@ -131,6 +131,21 @@ class KeyboardEvent extends Event
 	**/
 	public var shiftKey:Bool;
 
+	/**
+		When the platform reports the moment this key event actually happened, its
+		timestamp here in nanoseconds, on the `lime.system.System.getTimer` clock.
+
+		This is what makes input-time judgement possible: `stage` dispatches the event
+		on the next frame boundary, so `getTimer()` inside a listener is up to one frame
+		too late, while this value is the moment the key went down. It is filled from
+		`lime.ui.Window.keyEventTimestampNs` right before dispatch.
+
+		0 means the backend has no timestamp for this event (HTML5, legacy SDL,
+		synthetic events such as touch-to-key on Android): fall back to the clock you
+		would otherwise use.
+	**/
+	public var inputTimestampNs:Float = 0;
+
 	// @:noCompletion private static var __pool:ObjectPool<KeyboardEvent> = new ObjectPool<KeyboardEvent>(function() return new KeyboardEvent(null),
 	// function(event) event.__init());
 
@@ -190,6 +205,7 @@ class KeyboardEvent extends Event
 		event.target = target;
 		event.currentTarget = currentTarget;
 		event.eventPhase = eventPhase;
+		event.inputTimestampNs = inputTimestampNs;
 		return event;
 	}
 
@@ -217,6 +233,7 @@ class KeyboardEvent extends Event
 		ctrlKey = false;
 		altKey = false;
 		shiftKey = false;
+		inputTimestampNs = 0;
 
 		#if !openfl_doc_gen
 		controlKey = false;

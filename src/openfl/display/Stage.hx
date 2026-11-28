@@ -1663,6 +1663,12 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 				__macKeyboard ? (modifier.ctrlKey || modifier.metaKey) : modifier.ctrlKey, modifier.altKey, modifier.shiftKey, modifier.ctrlKey,
 				modifier.metaKey);
 
+			#if lime
+			// The moment the key event happened, not the moment this frame dispatched it.
+			// 0 when the backend cannot say (see lime.ui.Window.keyEventTimestampNs).
+			event.inputTimestampNs = lime.ui.Window.keyEventTimestampNs;
+			#end
+
 			stack.reverse();
 			__dispatchStack(event, stack);
 
@@ -3025,6 +3031,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		touchEvent.touchPointID = touchId;
 		touchEvent.isPrimaryTouchPoint = isPrimaryTouchPoint;
 		touchEvent.pressure = touch.pressure;
+		touchEvent.inputTimestampNs = touch.timestamp;
 
 		__dispatchStack(touchEvent, stack);
 
@@ -3034,6 +3041,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			touchEvent.touchPointID = touchId;
 			touchEvent.isPrimaryTouchPoint = isPrimaryTouchPoint;
 			touchEvent.pressure = touch.pressure;
+			touchEvent.inputTimestampNs = touch.timestamp;
 
 			__dispatchStack(touchEvent, stack);
 		}
@@ -3047,6 +3055,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			touchEvent.touchPointID = touchId;
 			touchEvent.isPrimaryTouchPoint = isPrimaryTouchPoint;
 			touchEvent.pressure = touch.pressure;
+			touchEvent.inputTimestampNs = touch.timestamp;
 
 			__dispatchTarget(touchOverTarget, touchEvent);
 		}
@@ -3066,6 +3075,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 				touchEvent.isPrimaryTouchPoint = isPrimaryTouchPoint;
 				touchEvent.bubbles = false;
 				touchEvent.pressure = touch.pressure;
+				touchEvent.inputTimestampNs = touch.timestamp;
 
 				__dispatchTarget(item, touchEvent);
 			}
@@ -3087,6 +3097,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 					touchEvent.isPrimaryTouchPoint = isPrimaryTouchPoint;
 					touchEvent.bubbles = false;
 					touchEvent.pressure = touch.pressure;
+					touchEvent.inputTimestampNs = touch.timestamp;
 
 					__dispatchTarget(item, touchEvent);
 				}
@@ -3107,6 +3118,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 				touchEvent.isPrimaryTouchPoint = isPrimaryTouchPoint;
 				touchEvent.bubbles = true;
 				touchEvent.pressure = touch.pressure;
+				touchEvent.inputTimestampNs = touch.timestamp;
 
 				__dispatchTarget(target, touchEvent);
 			}
