@@ -878,7 +878,7 @@ class TextEngine
 			}
 
 			__textLayout.letterSpacing = letterSpacing;
-			__textLayout.autoHint = (antiAliasType != ADVANCED || sharpness < 400);
+			__textLayout.autoHint = shapeHinting && (antiAliasType != ADVANCED || sharpness < 400);
 
 			// __textLayout.direction = RIGHT_TO_LEFT;
 			// __textLayout.script = ARABIC;
@@ -1813,6 +1813,23 @@ class TextEngine
 
 		return value;
 	}
+
+	/**
+	 * Whether text shaping asks FreeType to hint glyph advances (`FT_LOAD_TARGET_LIGHT`).
+	 *
+	 * Hinted advances are whole pixels, which is what Flash did on Windows. On the native
+	 * Cairo text path the rasterizer runs with `CairoHintMetrics.OFF`, so glyphs are placed at
+	 * fractional positions either way - shaping is the only thing that rounds them, and
+	 * rounding them is also what makes it expensive: FreeType runs the hinting bytecode of every
+	 * glyph the shape actually resolves, which on a large CJK font (Source Han Sans, the default
+	 * Chinese HUD font) costs ~15 us per glyph. A HUD line re-shapes 10-20 new glyphs per update,
+	 * i.e. 0.15-0.3 ms that buys a fraction of a pixel per advance.
+	 *
+	 * Off by default: layout drops by an order of magnitude and advances become the fractional
+	 * values the rasterizer already assumes. Text is then up to ~0.5% narrower; the glyphs
+	 * themselves are unchanged. Set `TextEngine.shapeHinting = true` to get the old spacing back.
+	 */
+	public static var shapeHinting:Bool = false;
 
 	private function update():Void
 	{

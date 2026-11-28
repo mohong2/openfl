@@ -11,8 +11,21 @@ import haxe.ds.StringMap;
 @SuppressWarnings("checkstyle:FieldDocComment")
 class ShapeCache
 {
+	/**
+	 * How many shaped words one TextField keeps before the cache is dropped.
+	 *
+	 * A HUD line is rewritten with a new number on every hit, and every one of those words used
+	 * to stay in here for the lifetime of the TextField - the arrays of GlyphPosition objects
+	 * alone are ~2 KB per 30 hits on the score line, for a cache that can never be hit again
+	 * because the word will never repeat. Past this many entries the maps are dropped; the words
+	 * that do repeat ("Score:", "|", the format's static labels) are shaped again, which is
+	 * cheap, and memory stays bounded by the number of live texts instead of by the song length.
+	 */
+	static inline var MAX_ENTRIES:Int = 1024;
+
 	private var __shortWordMap:StringMap<StringMap<#if (html5 && js) Array<Float> #else Array<GlyphPosition> #end >>;
 	private var __longWordMap:StringMap<IntMap<CacheMeasurement>>;
+	private var __entries:Int = 0;
 
 	public function new()
 	{
@@ -34,6 +47,13 @@ class ShapeCache
 
 	public function cache(formatRange:TextFormatRange, getPositions:#if (js && html5) Void -> Array<Float>, wordKey:String = null):Array<Float> #else TextLayout):Array<GlyphPosition>#end
 	{
+		if (__entries > MAX_ENTRIES)
+		{
+			__shortWordMap = new StringMap();
+			__longWordMap = new StringMap();
+			__entries = 0;
+		}
+
 		var formatKey:String = formatRange.format.__cacheKey;
 		#if (!js && !html5)
 		var wordKey:String = getPositions.text;
@@ -61,6 +81,7 @@ class ShapeCache
 			else
 			{
 				formatMap.set(wordKey, #if (js && html5) getPositions() #else getPositions.positions #end);
+				__entries++;
 			}
 		}
 		else
@@ -68,6 +89,7 @@ class ShapeCache
 			var formatMap = new StringMap();
 			formatMap.set(wordKey, #if (js && html5) getPositions() #else getPositions.positions #end);
 			__shortWordMap.set(formatKey, formatMap);
+			__entries++;
 		}
 		return #if (js && html5) getPositions() #else cast getPositions.positions #end;
 	}
@@ -88,12 +110,14 @@ class ShapeCache
 				else
 				{
 					measurement.set(wordKey, #if (js && html5) getPositions() #else getPositions.positions #end);
+					__entries++;
 				}
 			}
 			else
 			{
 				var measurement = new CacheMeasurement(wordKey, #if (js && html5) getPositions() #else getPositions.positions #end);
 				formatMap.set(hash, measurement);
+				__entries++;
 			}
 		}
 		else
@@ -103,6 +127,7 @@ class ShapeCache
 			measurement.hash = hash;
 			formatMap.set(hash, measurement);
 			__longWordMap.set(formatKey, formatMap);
+			__entries++;
 		}
 		return #if (js && html5) getPositions() #else getPositions.positions #end;
 	}
