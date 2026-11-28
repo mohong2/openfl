@@ -256,7 +256,10 @@ class DisplayObjectRenderer extends EventDispatcher
 			var rect = null;
 
 			var needRender = (displayObject.__cacheBitmap == null
-				|| (displayObject.__renderDirty && (force || (displayObject.__children != null && displayObject.__children.length > 0)))
+				|| (displayObject.__renderDirty
+					&& (force
+						|| displayObject.__cacheBitmap != null
+						|| (displayObject.__children != null && displayObject.__children.length > 0)))
 				|| displayObject.opaqueBackground != displayObject.__cacheBitmapBackground);
 			var softwareDirty = needRender
 				|| (displayObject.__graphics != null && displayObject.__graphics.__softwareDirty)
