@@ -1,7 +1,6 @@
 package openfl.media;
 
 #if !flash
-import haxe.Int64;
 import openfl.events.Event;
 import openfl.events.EventDispatcher;
 import openfl.events.IOErrorEvent;
@@ -672,20 +671,9 @@ class Sound extends EventDispatcher
 			#if (js && html5 && howlerjs)
 			return Std.int(__buffer.src.duration() * 1000);
 			#else
-			if (__buffer.data != null)
-			{
-				var samples = (__buffer.data.length * 8) / (__buffer.channels * __buffer.bitsPerSample);
-				return Std.int(samples / __buffer.sampleRate * 1000);
-			}
-			else if (__buffer.__srcVorbisFile != null)
-			{
-				var samples = Int64.toInt(__buffer.__srcVorbisFile.pcmTotal());
-				return Std.int(samples / __buffer.sampleRate * 1000);
-			}
-			else
-			{
-				return 0;
-			}
+			// AudioBuffer.duration knows about static PCM, VorbisFile-backed
+			// buffers and native streaming descriptors alike.
+			return __buffer.duration;
 			#end
 		}
 		#end
