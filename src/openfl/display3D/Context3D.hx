@@ -881,6 +881,24 @@ import lime.math.Vector2;
 	}
 
 	/**
+		Creates a rectangle texture whose storage is filled by a block-compressed
+		upload (BC7/BC3) instead of an RGBA texImage2D. The caller uploads the
+		payload immediately with RectangleTexture.uploadCompressedData().
+	**/
+	public function createCompressedRectangleTexture(width:Int, height:Int):RectangleTexture
+	{
+		if (width <= 0 || height <= 0) return null;
+		try
+		{
+			return new RectangleTexture(this, width, height, Context3DTextureFormat.BGRA, false, false, 0, true);
+		}
+		catch (e:Dynamic)
+		{
+			return null;
+		}
+	}
+
+	/**
 		Creates a Texture object.
 
 		Use a Texture object to upload texture bitmaps to the rendering context and to

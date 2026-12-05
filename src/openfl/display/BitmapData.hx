@@ -194,6 +194,12 @@ class BitmapData implements IBitmapDrawable
 	**/
 	public var paletteApplied(get, never):Bool;
 
+	/** Whether the GPU texture is a block-compressed representation. */
+	public var compressedApplied(get, never):Bool;
+
+	/** GL internal format of the compressed texture (0 when not applied). */
+	public var compressedFormat(get, never):Int;
+
 	/** Number of palette entries (including the reserved transparent slot). */
 	public var paletteColors(get, never):Int;
 
@@ -258,6 +264,13 @@ class BitmapData implements IBitmapDrawable
 	@:noCompletion private var __textureWidth:Int;
 	@:noCompletion private var __opaqueTexture:Bool = false;
 	@:noCompletion private var __textureRGB:Bool = false;
+	// Compressed (BC7/BC3) GPU representation: one block-compressed payload
+	// covers the whole texture, so a CPU drop or context loss never needs the
+	// PNG again. The CPU pixels remain in `image` until GfxMemory drops them.
+	@:noCompletion private var __compressedApplied:Bool = false;
+	@:noCompletion private var __compressedBytes:haxe.io.Bytes;
+	@:noCompletion private var __compressedFormat:Int = 0;
+	@:noCompletion private var __compressedDecode:Void->BitmapData;
 	// Palette (L1b): the GPU texture is an 8-bit index texture and the shader
 	// expands indices through a 256x1 palette texture. The CPU keeps its RGBA
 	// image for pixel reads until GfxMemory drops it; __paletteIndices is the
@@ -462,6 +475,9 @@ class BitmapData implements IBitmapDrawable
 	public function clone():BitmapData
 	{
 		#if lime
+		// A compressed bitmap may have released its CPU pixels; clone needs them.
+		if (__compressedApplied && image == null) restoreCPU();
+
 		// A palette clone is always a plain RGBA bitmap: the palette render path
 		// belongs to the original graphic/shader pair, not to ad-hoc copies.
 		if (__paletteApplied)
@@ -829,6 +845,10 @@ class BitmapData implements IBitmapDrawable
 		__paletteFormat = 0;
 		__paletteColors = 0;
 		palettePlan = null;
+		__compressedApplied = false;
+		__compressedBytes = null;
+		__compressedFormat = 0;
+		__compressedDecode = null;
 		if (__rgbaFallback != null)
 		{
 			__rgbaFallback.dispose();
@@ -908,6 +928,7 @@ class BitmapData implements IBitmapDrawable
 	public function enableOpaqueTexture():Bool
 	{
 		if (__opaqueTexture) return true;
+		if (__compressedApplied) return false;
 		if (__paletteApplied || __paletteDisabled) return false;
 		if (!__isValid || image == null || image.buffer == null) return false;
 
@@ -951,6 +972,73 @@ class BitmapData implements IBitmapDrawable
 		transparency is introduced. Drops the texture lazily; the next render
 		recreates it as RGBA.
 	**/
+	/**
+	 * Install a block-compressed GPU representation (BC7/BC3).
+	 *
+	 * The payload is the complete texture: a CPU drop, a context loss or a
+	 * texture eviction re-uploads these bytes instead of decoding the source
+	 * PNG again. `decode` is the optional inverse used when a later pixel read
+	 * has to rebuild CPU pixels; without it the restore callback still works.
+	 *
+	 * @return true when the bitmap accepted the payload.
+	 **/
+	public function setCompressedRGBA(bytes:haxe.io.Bytes, format:Int, ?decode:Void->BitmapData):Bool
+	{
+		#if lime
+		if (!__isValid || bytes == null || bytes.length <= 0 || format <= 0) return false;
+		if (width <= 0 || height <= 0) return false;
+
+		__compressedApplied = true;
+		__compressedBytes = bytes;
+		__compressedFormat = format;
+		__compressedDecode = decode;
+
+		// A palette index texture and a block-compressed one cannot coexist.
+		__paletteApplied = false;
+		__paletteIndices = null;
+		__paletteFormat = 0;
+		__paletteColors = 0;
+		palettePlan = null;
+		__opaqueTexture = false;
+		__textureRGB = false;
+
+		if (__texture != null)
+		{
+			__texture.dispose();
+			__texture = null;
+		}
+		__textureContext = null;
+		__textureVersion = -1;
+		return true;
+		#else
+		return false;
+		#end
+	}
+
+	/**
+	 * Drop the compressed representation (pixel mutation, dispose or driver
+	 * rejection). The next getTexture() rebuilds a normal RGBA texture from
+	 * `image`; the restore callback brings the CPU pixels back if they were
+	 * already released.
+	 **/
+	public function clearCompressed():Void
+	{
+		#if lime
+		if (!__compressedApplied) return;
+		__compressedApplied = false;
+		__compressedBytes = null;
+		__compressedFormat = 0;
+		__compressedDecode = null;
+		if (__texture != null)
+		{
+			__texture.dispose();
+			__texture = null;
+		}
+		__textureContext = null;
+		__textureVersion = -1;
+		#end
+	}
+
 	public function setPaletteIndex(indices:UInt8Array, format:Int, colors:Int):Bool
 	{
 		if (!__isValid || __paletteDisabled) return false;
@@ -1007,6 +1095,9 @@ class BitmapData implements IBitmapDrawable
 
 	public function invalidateOpaqueTexture():Void
 	{
+		// A pixel mutation makes the compressed blocks stale; drop them and let
+		// the next getTexture() upload the freshly edited RGBA pixels.
+		if (__compressedApplied) clearCompressed();
 		if (__paletteApplied)
 		{
 			clearPalette();
@@ -1064,6 +1155,35 @@ class BitmapData implements IBitmapDrawable
 	public function restoreCPU():Bool
 	{
 		if (__readable) return true;
+
+		#if lime
+		// A compressed bitmap can rebuild its CPU pixels from the block payload
+		// without touching the source file. This is the cheap restore path that
+		// keeps a mid-song pixel read from decoding a PNG again.
+		if (__compressedApplied && __compressedBytes != null && __compressedDecode != null)
+		{
+			var decoded:BitmapData = null;
+			__restoring = true;
+			try
+			{
+				decoded = __compressedDecode();
+			}
+			catch (e:Dynamic) {}
+			__restoring = false;
+
+			if (decoded != null && decoded != this && decoded.image != null && decoded.width == width && decoded.height == height)
+			{
+				var img = decoded.image;
+				decoded.image = null;
+				decoded.__surface = null;
+				decoded.__readable = false;
+				__fromImage(img);
+				__textureVersion = -1;
+				return true;
+			}
+		}
+		#end
+
 		if (__cpuRestore == null || __restoring) return false;
 
 		var fresh:BitmapData = null;
@@ -1149,6 +1269,7 @@ class BitmapData implements IBitmapDrawable
 	inline function get_textureBytes():Float
 	{
 		if (__texture == null) return 0;
+		if (__compressedApplied) return __compressedBytes != null ? __compressedBytes.length : 0;
 		if (__paletteApplied) return width * height + 256 * 4;
 		return width * height * (__textureRGB ? 3 : 4);
 	}
@@ -1170,7 +1291,18 @@ class BitmapData implements IBitmapDrawable
 
 	inline function get_storedBytes():Float
 	{
+		if (image == null && __compressedApplied && __compressedBytes != null) return __compressedBytes.length;
 		return __paletteApplied ? width * height + 256 * 4 : width * height * 4;
+	}
+
+	inline function get_compressedApplied():Bool
+	{
+		return __compressedApplied;
+	}
+
+	inline function get_compressedFormat():Int
+	{
+		return __compressedFormat;
 	}
 
 	/**
@@ -2586,6 +2718,47 @@ class BitmapData implements IBitmapDrawable
 		if (!__isValid) return null;
 
 		#if lime
+		// Block-compressed textures are the whole GPU representation. The
+		// payload survives a CPU drop, a texture eviction and a context loss, so
+		// restoring one never touches the source PNG again.
+		if (__compressedApplied)
+		{
+			if (__compressedBytes == null)
+			{
+				clearCompressed();
+			}
+			else
+			{
+				if (__texture == null || __textureContext != context.__context)
+				{
+					var compressedTexture = context.createCompressedRectangleTexture(width, height);
+					if (compressedTexture != null && compressedTexture.uploadCompressedData(__compressedBytes, __compressedFormat))
+					{
+						__texture = compressedTexture;
+						__textureContext = context.__context;
+						__textureWidth = width;
+						__textureHeight = height;
+						__textureVersion = 0;
+						__textureRGB = false;
+					}
+					else
+					{
+						if (compressedTexture != null) compressedTexture.dispose();
+						// The driver rejected this format or these dimensions: fall
+						// back to the normal RGBA path for this bitmap for good.
+						clearCompressed();
+					}
+				}
+
+				if (__texture != null && __textureContext == context.__context)
+				{
+					__textureRGB = false;
+					return __texture;
+				}
+
+				if (image == null && __cpuRestore != null) restoreCPU();
+			}
+		}
 		// L1b: the index texture is the whole GPU representation. It survives
 		// CPU drops and context loss because __paletteIndices is never freed.
 		if (__paletteApplied && __paletteIndices == null)

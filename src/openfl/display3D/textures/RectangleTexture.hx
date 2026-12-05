@@ -25,7 +25,7 @@ import openfl.utils.ByteArray;
 @:final class RectangleTexture extends TextureBase
 {
 	@:noCompletion private function new(context:Context3D, width:Int, height:Int, format:String, optimizeForRenderToTexture:Bool, opaqueRGB:Bool = false,
-			indexFormat:Int = 0)
+			indexFormat:Int = 0, compressed:Bool = false)
 	{
 		// RGB has no alpha channel in VRAM (sampling returns alpha=1.0). The
 		// upload rows are still BGRA bytes; GL converts them on upload and drops
@@ -46,7 +46,9 @@ import openfl.utils.ByteArray;
 		__optimizeForRenderToTexture = optimizeForRenderToTexture;
 
 		__textureTarget = __context.gl.TEXTURE_2D;
-		uploadFromTypedArray(null);
+		// A compressed texture gets its storage from compressedTexImage2D; an
+		// initial RGBA allocation would cost the full mip0 size for nothing.
+		if (!compressed) uploadFromTypedArray(null);
 
 		if (optimizeForRenderToTexture) __getGLFramebuffer(true, 0, 0);
 	}
@@ -140,6 +142,32 @@ import openfl.utils.ByteArray;
 
 		gl.pixelStorei(gl.UNPACK_ALIGNMENT, previousAlignment > 0 ? previousAlignment : 4);
 		return error == gl.NO_ERROR;
+	}
+
+	/**
+		Uploads a block-compressed payload (BC7/BC3). Returns false when the
+		driver rejected the format or the dimensions, so the caller can fall
+		back to RGBA before drawing. The texture object stays valid either way.
+	**/
+	public function uploadCompressedData(data:haxe.io.Bytes, format:Int):Bool
+	{
+		#if lime
+		if (data == null || format <= 0) return false;
+		var gl = __context.gl;
+		gl.getError(); // clear any stale error, we only care about this upload
+
+		// Context3D.gl is the WebGL-compatibility view, whose compressed upload
+		// takes an ArrayBufferView and derives the payload size from it. The
+		// view wraps the Bytes buffer, so no block data is copied here.
+		var view = UInt8Array.fromBytes(data);
+		__context.__bindGLTexture2D(__textureID);
+		gl.compressedTexImage2D(__textureTarget, 0, format, __width, __height, 0, view);
+		var error = gl.getError();
+		__context.__bindGLTexture2D(null);
+		return error == gl.NO_ERROR;
+		#else
+		return false;
+		#end
 	}
 
 	/**
