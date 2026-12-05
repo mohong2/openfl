@@ -145,7 +145,19 @@ import openfl.utils.ByteArray;
 	}
 
 	/**
-		Uploads a block-compressed payload (BC7/BC3). Returns false when the
+		How many compressed textures this process actually uploaded, and how
+		many the driver refused. A device that reports a block format in its
+		capability list but rejects the upload would otherwise fall back to RGBA
+		silently, leaving "compression is on" and "no memory was saved" true at
+		the same time. The counters are read by the heartbeat line.
+	**/
+	public static var compressedUploads:Int = 0;
+	public static var compressedUploadFailures:Int = 0;
+	/** GL error from the most recent refused upload (0 when none). */
+	public static var compressedUploadError:Int = 0;
+
+	/**
+		Uploads a block-compressed payload (BC7/ASTC). Returns false when the
 		driver rejected the format or the dimensions, so the caller can fall
 		back to RGBA before drawing. The texture object stays valid either way.
 	**/
@@ -164,7 +176,14 @@ import openfl.utils.ByteArray;
 		gl.compressedTexImage2D(__textureTarget, 0, format, __width, __height, 0, view);
 		var error = gl.getError();
 		__context.__bindGLTexture2D(null);
-		return error == gl.NO_ERROR;
+		if (error == gl.NO_ERROR)
+		{
+			compressedUploads++;
+			return true;
+		}
+		compressedUploadFailures++;
+		compressedUploadError = error;
+		return false;
 		#else
 		return false;
 		#end
