@@ -969,6 +969,24 @@ class OpenGLRenderer extends DisplayObjectRenderer
 		}
 	}
 
+	/**
+		Clears the two uniforms Flixel's graphics shader keeps across draws.
+		Only names it actually declares are touched, so a plain OpenFL shader is unaffected.
+	**/
+	@:noCompletion private function resetFlixelTransformParams(shader:Shader):Void
+	{
+		if (shader == null || shader.data == null) return;
+
+		for (name in ["hasTransform", "hasColorTransform"])
+		{
+			var raw:Dynamic = Reflect.field(shader.data, name);
+			if (raw == null) continue;
+
+			var parameter:ShaderParameter<Bool> = cast raw;
+			parameter.value = [false];
+		}
+	}
+
 	@:noCompletion private function __renderFilterPass(source:BitmapData, shader:Shader, smooth:Bool, clear:Bool = true):Void
 	{
 		if (source == null || shader == null) return;
@@ -991,6 +1009,13 @@ class OpenGLRenderer extends DisplayObjectRenderer
 		applyAlpha(1);
 		applyBitmapData(source, smooth);
 		applyColorTransform(null);
+		// Flixel's FlxGraphicsShader keeps "hasTransform"/"hasColorTransform" as sticky
+		// per-instance uniforms: FlxDrawQuadsItem sets them while drawing a sprite batch and
+		// nothing clears them afterwards. A filter pass supplies no per-quad alpha/colour
+		// attributes (the quad is BitmapData's position+texcoord buffer), so a value left
+		// over from a sprite batch makes flixel_texture2D() scale by a zero alpha or a stale
+		// colour transform and paint the whole camera black. A filter never has one.
+		resetFlixelTransformParams(shader);
 		applyMatrix(__getMatrix(source.__renderTransform, AUTO));
 		updateShader();
 

@@ -662,6 +662,15 @@ class DisplayObjectRenderer extends EventDispatcher
 							for (i in 0...filter.__numShaderPasses)
 							{
 								shader = filter.__initShader(childRenderer, i, filter.__preserveObject ? bitmap3 : null);
+
+								// A filter with no shader (e.g. new ShaderFilter(null) from a script, or a
+								// shader the driver rejected) draws nothing: __renderFilterPass returns
+								// early, but the cleared bitmap2 was still swapped into the chain, so every
+								// later filter sampled black and the whole camera went black. Skip the pass
+								// and keep the previous bitmap instead.
+								if (shader == null)
+									continue;
+
 								childRenderer.__setBlendMode(filter.__shaderBlendMode);
 								childRenderer.__setRenderTarget(bitmap2);
 								childRenderer.__renderFilterPass(bitmap, shader, filter.__smooth);
