@@ -3,8 +3,10 @@ package openfl.display;
 #if !flash
 import openfl.utils._internal.Float32Array;
 import openfl.display3D.Context3D;
+import openfl.display3D.Program3D;
 #if (lime && !openfl_disable_uniform_upload_cache)
 import openfl.display._internal.ShaderParameterUploadCache;
+import openfl.display._internal.UniformUploadState;
 #end
 
 /**
@@ -166,20 +168,8 @@ import openfl.display._internal.ShaderParameterUploadCache;
 	@:noCompletion private var __uniformMatrix:Float32Array;
 	@:noCompletion private var __useArray:Bool;
 
-	// Uniform upload dirty-check: GL uniform state persists on the program, so identical
-	// re-uploads can be skipped. Shared programs write the same location from multiple
-	// instances, therefore only the last writer may skip. NaN always forces re-upload.
-	// Override lookup caches the last hit slot and falls back to a full scan on miss.
+	// Last hit slot for ShaderBuffer overrides; misses fall back to a full name scan.
 	@:noCompletion private var __overrideSlotCache:Int = -1;
-
-	#if (lime && !openfl_disable_uniform_upload_cache)
-	/** Sequence number of the last successful upload from this instance. */
-	@:noCompletion private var __uploadedSequence:Int = 0;
-	/** Snapshot of the last non-zero upload vector. */
-	@SuppressWarnings("checkstyle:Dynamic") @:noCompletion private var __uploadedValues:Array<T> = null;
-	/** True when the last upload was the zero/missing-value branch. */
-	@:noCompletion private var __uploadedZeroState:Bool = false;
-	#end
 
 	public function new()
 	{
@@ -205,7 +195,7 @@ import openfl.display._internal.ShaderParameterUploadCache;
 		}
 	}
 
-	@:noCompletion private function __updateGL(context:Context3D, overrideValue:Array<T> = null):Void
+	@:noCompletion private function __updateGL(context:Context3D, overrideValue:Array<T> = null, program:Program3D = null):Void
 	{
 		if (index < 0) return;
 
@@ -221,14 +211,16 @@ import openfl.display._internal.ShaderParameterUploadCache;
 		if (__isUniform)
 		{
 			#if (!openfl_disable_uniform_upload_cache)
-			// Skip when still the last writer for this location and the value is unchanged.
-			if (ShaderParameterUploadCache.enabled
-				&& __uploadedSequence > 0
-				&& ShaderParameterUploadCache.locationWriteExists(index)
-				&& ShaderParameterUploadCache.locationWriteGet(index) == __uploadedSequence
-				&& __isSameUniformValue(value))
+			// The cache belongs to the linked program, so instances sharing a Program3D
+			// can skip a value that is already current at this location.
+			var cacheState:UniformUploadState = null;
+			if (ShaderParameterUploadCache.enabled && program != null)
 			{
-				return;
+				cacheState = ShaderParameterUploadCache.getProgram(program).getState(index);
+				if (cacheState != null && __matchesCachedUniform(cacheState, value, boolValue, floatValue, intValue))
+				{
+					return;
+				}
 			}
 			#end
 
@@ -350,11 +342,10 @@ import openfl.display._internal.ShaderParameterUploadCache;
 			}
 
 			#if (!openfl_disable_uniform_upload_cache)
-			// Record the actual upload (including the zero branch) for later skip checks.
-			ShaderParameterUploadCache.uploadSequence++;
-			__uploadedSequence = ShaderParameterUploadCache.uploadSequence;
-			ShaderParameterUploadCache.locationWriteSet(index, __uploadedSequence);
-			__saveUniformValue(value);
+			if (cacheState != null)
+			{
+				__saveCachedUniform(cacheState, value, boolValue, floatValue, intValue);
+			}
 			#end
 		}
 		else
@@ -463,7 +454,8 @@ import openfl.display._internal.ShaderParameterUploadCache;
 		#end
 	}
 
-	@:noCompletion private function __updateGLFromBuffer(context:Context3D, buffer:Float32Array, position:Int, length:Int, bufferOffset:Int):Void
+	@:noCompletion private function __updateGLFromBuffer(context:Context3D, buffer:Float32Array, position:Int, length:Int, bufferOffset:Int,
+			program:Program3D = null):Void
 	{
 		if (index < 0) return;
 
@@ -474,6 +466,18 @@ import openfl.display._internal.ShaderParameterUploadCache;
 		{
 			if (length >= __length)
 			{
+
+				#if (!openfl_disable_uniform_upload_cache)
+				var cacheState:UniformUploadState = null;
+				if (ShaderParameterUploadCache.enabled && program != null)
+				{
+					cacheState = ShaderParameterUploadCache.getProgram(program).getState(index);
+					if (cacheState != null && cacheState.matchesBuffer(buffer, position, __length))
+					{
+						return;
+					}
+				}
+				#end
 
 				switch (type)
 				{
@@ -527,6 +531,13 @@ import openfl.display._internal.ShaderParameterUploadCache;
 
 					default:
 				}
+
+				#if (!openfl_disable_uniform_upload_cache)
+				if (cacheState != null)
+				{
+					cacheState.saveBuffer(buffer, position, __length);
+				}
+				#end
 			}
 		}
 		else
@@ -635,45 +646,32 @@ import openfl.display._internal.ShaderParameterUploadCache;
 
 	// Uniform upload cache helpers.
 	#if (lime && !openfl_disable_uniform_upload_cache)
-	/** Compares the pending value with the last uploaded state. */
-	@SuppressWarnings("checkstyle:Dynamic") @:noCompletion private function __isSameUniformValue(value:Array<T>):Bool
+	/** Compares the pending value (including the null/too-short zero branch) with the cache. */
+	@SuppressWarnings("checkstyle:Dynamic") @:noCompletion private function __matchesCachedUniform(state:UniformUploadState, value:Array<T>, boolValue:Array<Bool>,
+			floatValue:Array<Float>, intValue:Array<Int>):Bool
 	{
-		if (value != null && value.length >= __length)
-		{
-			if (__uploadedZeroState || __uploadedValues == null) return false;
-
-			for (i in 0...__length)
-			{
-				if (__uploadedValues[i] != value[i]) return false;
-			}
-
-			return true;
-		}
-
-		// The zero branch only matches a previous zero branch.
-		return __uploadedZeroState;
+		var hasValue = value != null && value.length >= __length;
+		if (__isBool) return state.matchesBool(boolValue, hasValue, __length);
+		if (__isInt) return state.matchesInt(intValue, hasValue, __length);
+		return state.matchesFloat(floatValue, hasValue, __length);
 	}
 
-	/** Records the last non-zero snapshot or the zero branch marker. */
-	@SuppressWarnings("checkstyle:Dynamic") @:noCompletion private function __saveUniformValue(value:Array<T>):Void
+	/** Records the value that was just uploaded (including the zero branch). */
+	@SuppressWarnings("checkstyle:Dynamic") @:noCompletion private function __saveCachedUniform(state:UniformUploadState, value:Array<T>, boolValue:Array<Bool>,
+			floatValue:Array<Float>, intValue:Array<Int>):Void
 	{
-		if (value != null && value.length >= __length)
+		var hasValue = value != null && value.length >= __length;
+		if (__isBool)
 		{
-			if (__uploadedValues == null || __uploadedValues.length < __length)
-			{
-				__uploadedValues = new Array<T>();
-			}
-
-			for (i in 0...__length)
-			{
-				__uploadedValues[i] = value[i];
-			}
-
-			__uploadedZeroState = false;
+			state.saveBool(boolValue, hasValue, __length);
+		}
+		else if (__isInt)
+		{
+			state.saveInt(intValue, hasValue, __length);
 		}
 		else
 		{
-			__uploadedZeroState = true;
+			state.saveFloat(floatValue, hasValue, __length);
 		}
 	}
 	#end

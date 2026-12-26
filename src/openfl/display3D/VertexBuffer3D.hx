@@ -60,6 +60,9 @@ class VertexBuffer3D
 	@:noCompletion private var __tempFloat32Array:Float32Array;
 	@:noCompletion private var __usage:Int;
 	@:noCompletion private var __vertexSize:Int;
+	@:noCompletion private var __inPlaceView:Float32Array;
+	@:noCompletion private var __inPlaceViewLength:Int = -1;
+	@:noCompletion private var __inPlaceViewSource:Float32Array;
 
 	/** Bytes of storage currently allocated on the GPU (0 until the first upload). */
 	@:noCompletion private var __allocatedBytes:Int = 0;
@@ -207,12 +210,35 @@ class VertexBuffer3D
 
 		if (byteLength > __allocatedBytes)
 		{
-			__allocatedBytes = byteLength;
+			// bufferData takes storage sized for the whole backing array, so remember
+			// that allocation rather than just this frame's used prefix.
+			__allocatedBytes = data.byteLength;
+			__inPlaceView = null;
+			__inPlaceViewSource = null;
+			__inPlaceViewLength = -1;
 			gl.bufferData(gl.ARRAY_BUFFER, data, __usage);
 		}
 		else
 		{
-			gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+			var uploadData:ArrayBufferView = data;
+			var source:Float32Array = cast data;
+			var dataFloats = Std.int(data.byteLength / Float32Array.BYTES_PER_ELEMENT);
+			var usedFloats = Std.int(byteLength / Float32Array.BYTES_PER_ELEMENT);
+
+			if (usedFloats < dataFloats)
+			{
+				if (__inPlaceView == null
+					|| __inPlaceViewSource != source
+					|| __inPlaceViewLength != usedFloats)
+				{
+					__inPlaceView = source.subarray(0, usedFloats);
+					__inPlaceViewSource = source;
+					__inPlaceViewLength = usedFloats;
+				}
+				uploadData = __inPlaceView;
+			}
+
+			gl.bufferSubData(gl.ARRAY_BUFFER, 0, uploadData);
 		}
 	}
 }

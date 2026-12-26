@@ -6,6 +6,9 @@ import openfl.display3D._internal.GLBuffer;
 import openfl.display3D._internal.GLFramebuffer;
 import openfl.display3D._internal.GLTexture;
 import openfl.display._internal.SamplerState;
+#if (lime && !openfl_disable_uniform_upload_cache)
+import openfl.display._internal.ShaderParameterUploadCache;
+#end
 import openfl.display3D.textures.CubeTexture;
 import openfl.display3D.textures.RectangleTexture;
 import openfl.display3D.textures.TextureBase;
@@ -2099,6 +2102,14 @@ import lime.math.Vector2;
 	@:noCompletion private function __dispose():Void
 	{
 		driverInfo += " (Disposed)";
+
+		#if (lime && !openfl_disable_uniform_upload_cache)
+		// Drop strong references held by the per-program uniform caches.
+		for (program in __programs.iterator())
+		{
+			ShaderParameterUploadCache.invalidateProgram(program);
+		}
+		#end
 
 		if (__stage3D != null)
 		{

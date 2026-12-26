@@ -360,12 +360,6 @@ class OpenGLRenderer extends DisplayObjectRenderer
 
 		if (__currentShader == shader) return;
 
-		if (__currentShader != null)
-		{
-			// TODO: Integrate cleanup with Context3D
-			// __currentShader.__disable ();
-		}
-
 		if (shader == null)
 		{
 			__currentShader = null;
@@ -373,17 +367,33 @@ class OpenGLRenderer extends DisplayObjectRenderer
 			// __context3D.__flushGLProgram ();
 			return;
 		}
-		else
+		__initShader(shader);
+
+		// Different Shader instances often share the same linked Program3D (one FlxGraphic
+		// owns one FlxShader, while programs are cached by GLSL source). Attribute and
+		// sampler locations belong to the program, so switching instances must not
+		// disable/re-enable them. Update the state ledger to the new instance so a later
+		// real program switch disables the correct attributes.
+		if (__currentShader != null
+			&& shader.program != null
+			&& shader.program == __currentShader.program
+			&& __context3D.__state.program == shader.program
+			&& __context3D.__contextState.program == shader.program
+			&& __context3D.__contextState.shader != null
+			&& __context3D.__contextState.shader.program == shader.program)
 		{
 			__currentShader = shader;
-			__initShader(shader);
-			__context3D.setProgram(shader.program);
-			// __flushGLProgram already runs shader.__enable() when the instance changes, so
-			// calling it here as well only re-sent the sampler uniform1i for the same program.
-			__context3D.__flushGLProgram();
-			// __context3D.__flushGLTextures ();
 			__context3D.__state.shader = shader;
+			__context3D.__contextState.shader = shader;
+			return;
 		}
+
+		__currentShader = shader;
+		__context3D.setProgram(shader.program);
+		// __flushGLProgram already runs shader.__enable() when the instance changes, so
+		// calling it here as well only re-sent the sampler uniform1i for the same program.
+		__context3D.__flushGLProgram();
+		__context3D.__state.shader = shader;
 	}
 
 	/**

@@ -819,17 +819,17 @@ class Shader
 
 		for (parameter in __paramBool)
 		{
-			parameter.__updateGL(__context);
+			parameter.__updateGL(__context, null, program);
 		}
 
 		for (parameter in __paramFloat)
 		{
-			parameter.__updateGL(__context);
+			parameter.__updateGL(__context, null, program);
 		}
 
 		for (parameter in __paramInt)
 		{
-			parameter.__updateGL(__context);
+			parameter.__updateGL(__context, null, program);
 		}
 	}
 
@@ -860,12 +860,31 @@ class Shader
 			if (shaderBuffer.paramDataBuffer == null)
 			{
 				shaderBuffer.paramDataBuffer = gl.createBuffer();
+				shaderBuffer.paramDataCapacity = 0;
+				shaderBuffer.paramDataUploadView = null;
 			}
 
 			// Log.verbose ("bind param data buffer (length: " + shaderBuffer.paramData.length + ") (" + shaderBuffer.paramCount + ")");
 
 			__context.__bindGLArrayBuffer(shaderBuffer.paramDataBuffer);
-			gl.bufferData(gl.ARRAY_BUFFER, shaderBuffer.paramData, gl.DYNAMIC_DRAW);
+
+			// Keep the allocated storage and only write the floats used by this batch.
+			// A new `bufferData` is needed only when this batch outgrows the capacity.
+			if (shaderBuffer.paramDataCapacity < shaderBuffer.paramDataLength)
+			{
+				shaderBuffer.paramDataCapacity = shaderBuffer.paramData.length;
+				shaderBuffer.paramDataUploadView = null;
+				gl.bufferData(gl.ARRAY_BUFFER, shaderBuffer.paramData, gl.DYNAMIC_DRAW);
+			}
+			else
+			{
+				var uploadView = shaderBuffer.paramDataUploadView;
+				if (uploadView == null || uploadView.length != shaderBuffer.paramDataLength)
+				{
+					uploadView = shaderBuffer.paramDataUploadView = shaderBuffer.paramData.subarray(0, shaderBuffer.paramDataLength);
+				}
+				gl.bufferSubData(gl.ARRAY_BUFFER, 0, uploadView);
+			}
 		}
 		else
 		{
@@ -922,11 +941,11 @@ class Shader
 
 				if (hasOverride)
 				{
-					boolRef.__updateGL(__context, overrideBoolValue);
+					boolRef.__updateGL(__context, overrideBoolValue, program);
 				}
 				else
 				{
-					boolRef.__updateGLFromBuffer(__context, paramData, shaderBuffer.paramPositions[i], shaderBuffer.paramLengths[i], bufferOffset);
+					boolRef.__updateGLFromBuffer(__context, paramData, shaderBuffer.paramPositions[i], shaderBuffer.paramLengths[i], bufferOffset, program);
 				}
 
 				boolIndex++;
@@ -962,11 +981,11 @@ class Shader
 
 				if (hasOverride)
 				{
-					floatRef.__updateGL(__context, overrideFloatValue);
+					floatRef.__updateGL(__context, overrideFloatValue, program);
 				}
 				else
 				{
-					floatRef.__updateGLFromBuffer(__context, paramData, shaderBuffer.paramPositions[i], shaderBuffer.paramLengths[i], bufferOffset);
+					floatRef.__updateGLFromBuffer(__context, paramData, shaderBuffer.paramPositions[i], shaderBuffer.paramLengths[i], bufferOffset, program);
 				}
 
 				floatIndex++;
@@ -1002,11 +1021,11 @@ class Shader
 
 				if (hasOverride)
 				{
-					intRef.__updateGL(__context, overrideIntValue);
+					intRef.__updateGL(__context, overrideIntValue, program);
 				}
 				else
 				{
-					intRef.__updateGLFromBuffer(__context, paramData, shaderBuffer.paramPositions[i], shaderBuffer.paramLengths[i], bufferOffset);
+					intRef.__updateGLFromBuffer(__context, paramData, shaderBuffer.paramPositions[i], shaderBuffer.paramLengths[i], bufferOffset, program);
 				}
 
 				intIndex++;

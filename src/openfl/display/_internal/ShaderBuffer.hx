@@ -40,7 +40,11 @@ class ShaderBuffer
 	public var paramCount:Int;
 	public var paramData:Float32Array;
 	public var paramDataBuffer:GLBuffer;
+	/** Floats of GPU storage currently allocated for `paramDataBuffer`. */
+	public var paramDataCapacity:Int = 0;
 	public var paramDataLength:Int;
+	/** Reused prefix view for bufferSubData; invalidated when `paramData` is replaced. */
+	public var paramDataUploadView:Float32Array;
 	public var paramFloatCount:Int;
 	public var paramIntCount:Int;
 	public var paramLengths:Array<Int>;
@@ -203,6 +207,7 @@ class ShaderBuffer
 				var data = new Float32Array(paramDataLength);
 				data.set(paramData);
 				paramData = data;
+				paramDataUploadView = null;
 			}
 		}
 

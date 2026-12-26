@@ -588,6 +588,12 @@ class Context3DGraphics
 
 				var matrix = Matrix.__pool.get();
 
+				// One owner transform per Graphics.render: DRAW_QUADS and DRAW_TRIANGLES
+				// used the same matrix but recomputed it for every batch. Keep a private
+				// copy because __getMatrix returns the renderer's shared __values array,
+				// which DRAW_RECT overwrites.
+				var uMatrix:Array<Float> = null;
+
 				var shaderBuffer = null;
 				var bitmap = null;
 				var repeat = false;
@@ -658,7 +664,7 @@ class Context3DGraphics
 								var hasIndices = (indices != null);
 								var length = hasIndices ? indices.length : Math.floor(rects.length / 4);
 
-								var uMatrix = renderer.__getMatrix(graphics.__owner.__renderTransform, AUTO);
+								if (uMatrix == null) uMatrix = renderer.__getMatrix(graphics.__owner.__renderTransform, AUTO).copy();
 								var shader;
 
 								if (shaderBuffer != null && !maskRender)
@@ -782,7 +788,7 @@ class Context3DGraphics
 							var vertexBuffer = hasUVTData ? graphics.__vertexBufferUVT : graphics.__vertexBuffer;
 							var bufferPosition = hasUVTData ? vertexBufferPositionUVT : vertexBufferPosition;
 
-							var uMatrix = renderer.__getMatrix(graphics.__owner.__renderTransform, AUTO);
+							if (uMatrix == null) uMatrix = renderer.__getMatrix(graphics.__owner.__renderTransform, AUTO).copy();
 							var shader;
 
 							if (shaderBuffer != null && !maskRender)

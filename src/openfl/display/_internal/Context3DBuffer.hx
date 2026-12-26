@@ -80,9 +80,28 @@ class Context3DBuffer
 			vertexBuffer = context3D.createVertexBuffer(vertexCount, dataPerVertex, DYNAMIC_DRAW);
 		}
 
+		// Upload only the range this frame actually draws. The backing array keeps its peak
+		// capacity, but stale tail floats must not be copied to the GPU on every frame.
+		var usedFloats:Int = 0;
+
+		switch (elementType)
+		{
+			case QUADS:
+				usedFloats = elementCount * 4 * dataPerVertex;
+			case TRIANGLES, TRIANGLE_INDICES:
+				usedFloats = elementCount * 3 * dataPerVertex;
+			default:
+		}
+
+		if (usedFloats > vertexBufferData.length) usedFloats = vertexBufferData.length;
+		if (usedFloats < 0) usedFloats = 0;
+
 		// This runs for every quad buffer on every frame: the storage of a buffer that is only
 		// refreshed must survive the frame, otherwise each upload is a re-specification.
-		vertexBuffer.uploadFromTypedArrayInPlace(vertexBufferData, vertexBufferData.length * 4);
+		if (usedFloats > 0)
+		{
+			vertexBuffer.uploadFromTypedArrayInPlace(vertexBufferData, usedFloats * 4);
+		}
 	}
 
 	public function resize(elementCount:Int, dataPerVertex:Int = -1):Void

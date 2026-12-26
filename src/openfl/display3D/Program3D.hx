@@ -6,6 +6,9 @@ import openfl.display3D._internal.GLShader;
 import openfl.display3D._internal.GLUniformLocation;
 import openfl.display3D._internal.AGALConverter;
 import openfl.display._internal.SamplerState;
+#if (lime && !openfl_disable_uniform_upload_cache)
+import openfl.display._internal.ShaderParameterUploadCache;
+#end
 import openfl.utils._internal.Float32Array;
 import openfl.utils._internal.Log;
 import openfl.display.ShaderParameterType;
@@ -585,6 +588,11 @@ import lime.utils.BytePointer;
 
 	@:noCompletion private function __deleteShaders():Void
 	{
+		#if (lime && !openfl_disable_uniform_upload_cache)
+		// The linked GL program is about to change; cached uniform values no longer apply.
+		ShaderParameterUploadCache.invalidateProgram(this);
+		#end
+
 		var gl = __context.gl;
 
 		if (__glProgram != null)
