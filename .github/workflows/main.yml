@@ -1,19 +1,105 @@
 name: CI
 on: [push, pull_request]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
 
-  unit-test:
-    strategy:
-      matrix:
-        haxe-version: [3.4.7, 4.1.5]
-    runs-on: macos-10.15
+  # The fork uses lime APIs that are not in the released haxelib (HBBuffer.addString,
+  # AudioBuffer.duration, Window.keyEventTimestampNs, Touch.timestamp), and the fork's
+  # lime has no prebuilt Linux64 binaries in git. Build its Linux Neko library and
+  # tools.n once on Ubuntu 22.04, the same recipe as mohong2/lime CI.
+  lime-ndll:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          repository: mohong2/lime
+          ref: master
 
-      - uses: krdlab/setup-haxe@v1
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libglu1-mesa-dev libasound2-dev \
+            libx11-dev libxext-dev libxi-dev libxrandr-dev libxinerama-dev \
+            libmbedtls-dev libpng-dev libturbojpeg-dev libvorbis-dev \
+            libpulse-dev libdbus-1-dev libudev-dev libibus-1.0-dev libwayland-dev
+
+      - uses: krdlab/setup-haxe@c51ca7d694b6b168f589af6fe6b154c907eb72db # v2.2.0
+        with:
+          haxe-version: 4.3.7
+
+      - name: Install Haxe dependencies
+        run: |
+          haxelib --quiet git hxcpp https://github.com/mohong2/hxcpp.git seiunengine-4.3.175
+          haxelib install format --quiet
+          haxelib install hxp --quiet
+          haxelib dev lime $GITHUB_WORKSPACE
+
+      - name: Rebuild Lime tools
+        run: |
+          haxelib run lime rebuild tools -nocolor -verbose -nocffi
+
+      - name: Verify Lime tools
+        run: |
+          haxelib run lime --version -nocffi
+
+      - name: Rebuild Lime Linux ndll (SDL3)
+        timeout-minutes: 30
+        run: |
+          haxelib run lime rebuild linux -64 -release -nocolor -verbose -nocffi -Dlime-sdl3 -DLIME_VULKAN
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lime-linux64
+          path: |
+            ndll/Linux64/
+            tools/tools.n
+          if-no-files-found: error
+          retention-days: 3
+
+  unit-test:
+    needs: lime-ndll
+    strategy:
+      fail-fast: false
+      matrix:
+        # The fork lime uses `enum abstract`/`extern` keyword forms and typed
+        # native array access, so Haxe 3.4.7 and 4.1.5 no longer compile it.
+        # Haxe 4.2.5 pairs with Neko 2.3.0, which segfaults with the fork
+        # lime native library built for 4.3.7; test on the engine's 4.3.7.
+        haxe-version: [4.3.7]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SDL_VIDEODRIVER: "dummy"
+      SDL_AUDIODRIVER: "disk"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mohong2/lime
+          ref: master
+          path: lime
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: lime-linux64
+          path: lime
+
+      - name: Fix lime Neko CFFI arg count
+        # Neko's loader only resolves __0..__5 or __MULT; a six argument
+        # primitive has to be loaded with -1 (as upstream lime develop does).
+        run: |
+          sed -i 's/"lime_application_set_main_loop", 6)/"lime_application_set_main_loop", -1)/' lime/src/lime/_internal/backend/native/NativeCFFI.hx
+
+      - uses: krdlab/setup-haxe@c51ca7d694b6b168f589af6fe6b154c907eb72db # v2.2.0
         with:
           haxe-version: ${{ matrix.haxe-version }}
 
@@ -21,42 +107,39 @@ jobs:
         run: |
           echo "HAXEPATH=$HAXE_STD_PATH/.." >> $GITHUB_ENV
 
+      - name: Install libhxcpp
+        run: |
+          haxelib install libhxcpp --quiet
+          haxelib run libhxcpp setup
+
       - name: Install Haxe dependencies
         run: |
-          haxelib install hxcpp --quiet
           haxelib install format --quiet
           haxelib install hxp --quiet
-          haxelib install lime --quiet
           haxelib install utest --quiet
 
       - name: Setup environment
         run: |
           haxelib dev openfl $GITHUB_WORKSPACE
+          haxelib dev lime $GITHUB_WORKSPACE/lime
 
-      - name: Install "openfl" command alias
-        run: |
-          haxelib run openfl setup -alias -y
-
+      # HashLink is skipped: the fork lime's HL bindings do not compile
+      # (GLReplayer passes Array<Int> to hl.NativeArray, NativeCFFI has no
+      # hlNative lime_window_set_vsync_mode).
       - name: Run tests on Neko
         run: |
           haxelib run hxp test -Dtarget=neko --install-hxp-alias
 
-      - name: Run tests on HashLink
-        if: ${{ matrix.haxe-version != '3.4.7' }}
-        run: |
-          haxelib run hxp test -Dtarget=hl --install-hxp-alias
-
   package-haxelib:
-    runs-on: macos-10.15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
 
-      - uses: actions/checkout@v3
-        with:
-          submodules: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: krdlab/setup-haxe@v1
+      - uses: krdlab/setup-haxe@c51ca7d694b6b168f589af6fe6b154c907eb72db # v2.2.0
         with:
-          haxe-version: 4.1.5
+          haxe-version: 4.2.5
 
       - name: Set HAXEPATH
         run: |
@@ -71,7 +154,7 @@ jobs:
         run: |
           haxe run.hxml
 
-      - uses: actions/upload-artifact@v3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openfl-haxelib
           path: |
@@ -83,16 +166,28 @@ jobs:
           if-no-files-found: error
 
   docs:
-    runs-on: macos-10.15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
 
-      - uses: actions/checkout@v3
-        with:
-          submodules: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: krdlab/setup-haxe@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          haxe-version: 4.1.5
+          repository: mohong2/lime
+          ref: master
+          path: lime
+
+      - name: Patch fork lime FileDialog for docs build
+        # The fork's SDL3 FileDialog calls NativeCFFI without the `lime_cffi`
+        # guard that upstream has, so it does not compile with -D nocffi;
+        # guard the desktop-only dialogs out of the docs build.
+        run: |
+          sed -i 's/#if desktop/#if (desktop \&\& lime_cffi)/' lime/src/lime/ui/FileDialog.hx
+
+      - uses: krdlab/setup-haxe@c51ca7d694b6b168f589af6fe6b154c907eb72db # v2.2.0
+        with:
+          haxe-version: 4.2.5
 
       - name: Set HAXEPATH
         run: |
@@ -100,32 +195,21 @@ jobs:
 
       - name: Install Haxe dependencies
         run: |
-          haxelib install hxcpp --quiet
+          haxelib install libhxcpp --quiet
+          haxelib run libhxcpp setup
           haxelib install format --quiet
           haxelib install hxp --quiet
-          haxelib install lime 7.9.0 --quiet
-          haxelib install dox --quiet
+          haxelib git dox https://github.com/HaxeFoundation/dox --quiet --never
           haxelib dev openfl $GITHUB_WORKSPACE
+          haxelib dev lime $GITHUB_WORKSPACE/lime
 
       - name: Build docs
         working-directory: scripts
         run: |
           haxe docs.hxml
 
-      - uses: actions/upload-artifact@v3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openfl-docs
           path: docs
           if-no-files-found: error
-
-  notify:
-    runs-on: ubuntu-latest
-    needs: [package-haxelib, docs, unit-test]
-    if: ${{ github.repository == 'openfl/openfl' && github.event_name != 'pull_request' }}
-    steps:
-      - name: Notify Discord
-        uses: nobrayner/discord-webhook@v1
-        with:
-          github-token: ${{ secrets.github_token }}
-          discord-webhook: ${{ secrets.DISCORD_WEBHOOK }}
-          include-details: 'false'
