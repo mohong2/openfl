@@ -151,7 +151,10 @@ class TextLayout
 			#elseif (hl)
 			__hbBuffer.addUTF16(text, text.length, 0, -1);
 			#else
-			__hbBuffer.addUTF16(untyped __cpp__('(uintptr_t){0}', text.wc_str()), text.length, 0, -1);
+			// A raw wc_str() address reaches lime as a double, which cannot hold the
+			// top byte Android 11+ tags heap pointers with (targetSdk 30+): the low
+			// bits round off. Let lime read the string's own pointer instead.
+			__hbBuffer.addString(text, 0, -1);
 			#end
 
 
