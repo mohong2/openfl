@@ -267,8 +267,11 @@ class BitmapData implements IBitmapDrawable
 	// Compressed (BC7/BC3) GPU representation: one block-compressed payload
 	// covers the whole texture, so a CPU drop or context loss never needs the
 	// PNG again. The CPU pixels remain in `image` until GfxMemory drops them.
+	// `__compressedByteLength` keeps the payload size for statistics after
+	// dropCompressedPayload() releases the CPU copy (the GPU texture stays).
 	@:noCompletion private var __compressedApplied:Bool = false;
 	@:noCompletion private var __compressedBytes:haxe.io.Bytes;
+	@:noCompletion private var __compressedByteLength:Int = 0;
 	@:noCompletion private var __compressedFormat:Int = 0;
 	@:noCompletion private var __compressedDecode:Void->BitmapData;
 	// Palette (L1b): the GPU texture is an 8-bit index texture and the shader
@@ -847,6 +850,7 @@ class BitmapData implements IBitmapDrawable
 		palettePlan = null;
 		__compressedApplied = false;
 		__compressedBytes = null;
+		__compressedByteLength = 0;
 		__compressedFormat = 0;
 		__compressedDecode = null;
 		if (__rgbaFallback != null)
@@ -990,6 +994,7 @@ class BitmapData implements IBitmapDrawable
 
 		__compressedApplied = true;
 		__compressedBytes = bytes;
+		__compressedByteLength = bytes.length;
 		__compressedFormat = format;
 		__compressedDecode = decode;
 
@@ -1027,6 +1032,7 @@ class BitmapData implements IBitmapDrawable
 		if (!__compressedApplied) return;
 		__compressedApplied = false;
 		__compressedBytes = null;
+		__compressedByteLength = 0;
 		__compressedFormat = 0;
 		__compressedDecode = null;
 		if (__texture != null)
@@ -1141,6 +1147,27 @@ class BitmapData implements IBitmapDrawable
 		image = null;
 		__surface = null;
 		__readable = false;
+		return true;
+		#else
+		return false;
+		#end
+	}
+
+	/**
+	 * Releases the CPU copy of the block-compressed payload once the texture is
+	 * resident on the GPU. The GPU texture and `compressedApplied` stay as they
+	 * are, so rendering is unaffected; a later pixel read or a texture eviction /
+	 * context loss restores through the reload callback (source image) instead.
+	 *
+	 * @return true when a CPU payload was released.
+	**/
+	public function dropCompressedPayload():Bool
+	{
+		#if lime
+		if (!__compressedApplied || __compressedBytes == null) return false;
+		__compressedByteLength = __compressedBytes.length;
+		__compressedBytes = null;
+		__compressedDecode = null;
 		return true;
 		#else
 		return false;
@@ -1269,7 +1296,7 @@ class BitmapData implements IBitmapDrawable
 	inline function get_textureBytes():Float
 	{
 		if (__texture == null) return 0;
-		if (__compressedApplied) return __compressedBytes != null ? __compressedBytes.length : 0;
+		if (__compressedApplied) return __compressedBytes != null ? __compressedBytes.length : __compressedByteLength;
 		if (__paletteApplied) return width * height + 256 * 4;
 		return width * height * (__textureRGB ? 3 : 4);
 	}
@@ -1291,7 +1318,7 @@ class BitmapData implements IBitmapDrawable
 
 	inline function get_storedBytes():Float
 	{
-		if (image == null && __compressedApplied && __compressedBytes != null) return __compressedBytes.length;
+		if (image == null && __compressedApplied) return __compressedBytes != null ? __compressedBytes.length : 0;
 		return __paletteApplied ? width * height + 256 * 4 : width * height * 4;
 	}
 
@@ -2718,44 +2745,40 @@ class BitmapData implements IBitmapDrawable
 		if (!__isValid) return null;
 
 		#if lime
-		// Block-compressed textures are the whole GPU representation. The
-		// payload survives a CPU drop, a texture eviction and a context loss, so
-		// restoring one never touches the source PNG again.
+		// Block-compressed textures are the whole GPU representation. While the
+		// payload is kept it survives a CPU drop, a texture eviction and a context
+		// loss, so restoring one never touches the source PNG again. The payload
+		// itself may have been released by dropCompressedPayload(): the resident
+		// texture then stays valid, and only an eviction / context loss falls back
+		// to the normal RGBA path (which re-decodes the reload source).
 		if (__compressedApplied)
 		{
+			if (__texture != null && __textureContext == context.__context)
+			{
+				__textureRGB = false;
+				return __texture;
+			}
 			if (__compressedBytes == null)
 			{
 				clearCompressed();
 			}
 			else
 			{
-				if (__texture == null || __textureContext != context.__context)
+				var compressedTexture = context.createCompressedRectangleTexture(width, height);
+				if (compressedTexture != null && compressedTexture.uploadCompressedData(__compressedBytes, __compressedFormat))
 				{
-					var compressedTexture = context.createCompressedRectangleTexture(width, height);
-					if (compressedTexture != null && compressedTexture.uploadCompressedData(__compressedBytes, __compressedFormat))
-					{
-						__texture = compressedTexture;
-						__textureContext = context.__context;
-						__textureWidth = width;
-						__textureHeight = height;
-						__textureVersion = 0;
-						__textureRGB = false;
-					}
-					else
-					{
-						if (compressedTexture != null) compressedTexture.dispose();
-						// The driver rejected this format or these dimensions: fall
-						// back to the normal RGBA path for this bitmap for good.
-						clearCompressed();
-					}
-				}
-
-				if (__texture != null && __textureContext == context.__context)
-				{
+					__texture = compressedTexture;
+					__textureContext = context.__context;
+					__textureWidth = width;
+					__textureHeight = height;
+					__textureVersion = 0;
 					__textureRGB = false;
 					return __texture;
 				}
-
+				if (compressedTexture != null) compressedTexture.dispose();
+				// The driver rejected this format or these dimensions: fall
+				// back to the normal RGBA path for this bitmap for good.
+				clearCompressed();
 				if (image == null && __cpuRestore != null) restoreCPU();
 			}
 		}
