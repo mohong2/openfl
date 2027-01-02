@@ -2087,6 +2087,21 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		}
 	}
 
+	#if SEIUN_PROF
+	/**
+	 * Profiler hooks for the two parts of a lime render callback that run after the
+	 * ENTER_FRAME handlers: `0` is the stage update, `1` the display-list render. Both are
+	 * null unless a profiler installs them (SeiunEngine's `FlxFrameProf` does). They only
+	 * exist when the app is built with `-D SEIUN_PROF`; a normal build has no hook fields
+	 * and no call sites here.
+	 */
+	@:noCompletion public static var __profBegin:(id:Int)->Void;
+	@:noCompletion public static var __profEnd:(id:Int)->Void;
+	/** Profiler ad-hoc slots (`k` in 0...7), same lifecycle as the two hooks above. */
+	@:noCompletion public static var __profUserBegin:(k:Int)->Void;
+	@:noCompletion public static var __profUserEnd:(k:Int)->Void;
+	#end
+
 	@:noCompletion private function __onLimeRender(context:RenderContext):Void
 	{
 		if (__rendering) return;
@@ -2156,7 +2171,17 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		Telemetry.__startTiming(TelemetryCommandName.RENDER);
 		#end
 
+		#if SEIUN_PROF
+		if (__profBegin != null)
+			__profBegin(0);
+		#end
+
 		__update(false, true);
+
+		#if SEIUN_PROF
+		if (__profEnd != null)
+			__profEnd(0);
+		#end
 
 		#if lime
 		if (__renderer != null)
@@ -2187,7 +2212,17 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 					__renderer.__clear();
 				}
 
+				#if SEIUN_PROF
+				if (__profBegin != null)
+					__profBegin(1);
+				#end
+
 				__renderer.__render(this);
+
+				#if SEIUN_PROF
+				if (__profEnd != null)
+					__profEnd(1);
+				#end
 			}
 			else if (context3D == null)
 			{
